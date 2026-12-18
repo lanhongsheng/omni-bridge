@@ -1,0 +1,21 @@
+{
+  "name": "omni-bridge",
+  "displayName": "Omni Bridge",
+  "version": "1.0.0",
+  "description": "Budget-guarded multi-backend MCP bridge for Gemini / Antigravity: connects OpenAI Codex app-server and Claude Code CLI (with Magpie gateway models), featuring Dual-Brain Deep Council (Gemini <-> GPT max consensus), P1 0-token async watcher, untruncated result.json, warm thread reuse, and 100% legacy codex_* alias compatibility.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "lanhongsheng",
+    "url": "https://github.com/lanhongsheng"
+  },
+  "homepage": "https://github.com/lanhongsheng/omni-bridge",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lanhongsheng/omni-bridge"
+  },
+  "suggestedPrompts": [
+    "Check Codex, Claude Code, and Magpie quotas with omni_status",
+    "Run a Dual-Brain Deep Council (Gemini + GPT max) on this architecture decision",
+    "Use Claude Code via Magpie to perform a read-only cross-model review of recent changes"
+  ]
+}

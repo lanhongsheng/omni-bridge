@@ -1,0 +1,106 @@
+---
+name: codex-collab
+description: >-
+  Proxy-mode multi-model collaboration pairing Gemini / Antigravity (lightweight user-facing
+  translator, coordinator, and explainer) with OpenAI Codex via the local `codex-bridge` MCP
+  server (`codex app-server`) and hardened P1 Event Bridge. Automatically delegates substantive
+  research, paper/codebase reading, coding, and debugging tasks to Codex to conserve Gemini quota,
+  while keeping elevated efforts (`xhigh`/`max`/`ultra`), elevated tiers (`priority`/`ultrafast`),
+  and quota overrides gated on explicit user approval.
+---
+
+# Codex Proxy Collaboration (`codex-collab` via `codex-bridge` MCP)
+
+## Operating Model: User ↔ Gemini (Analyze, Dispatch & Explain) ↔ Codex (Primary Execution Engine)
+
+- **Gemini** owns understanding user intent, high-level analysis/decision framing, converting requests into crisp English Codex prompts, and translating dense Codex outputs into clear, accessible Chinese (thorough when clarification is needed, concise otherwise).
+- **Codex (`codex-bridge` MCP — Warm Persistent Threads + P1 Event Bridge)** is the default execution engine for all substantive hands-on work: reading papers/codebases/logs, remote checks, code edits, debugging, tests, and detailed technical reports (`low` for quick checks, `medium` for routine work, `high` for standard analysis, `max` with `allow_xhigh=true` for deep analysis / deep thinking tasks as pre-authorized by the user).
+- **Keep Gemini hands-off on heavy execution & large outputs**: Avoid burning Gemini turns on frequent `run_command` (SSH/log polling), `read_file` of full large reports, or code edits when Codex can execute them on the warm thread. Communicate with Codex in concise English by default, ask Codex to save full details to disk and return concise key conclusions in English (Gemini handles the Chinese explanation for the user). Always route via `codex-bridge` (never `codex exec`), use the 0-token async watcher (`watch_codex_turn.py`) for tasks > 1 min, and keep threads locked (do not call `codex_close` unless asked).
+
+---
+
+## Interactive Configuration Helper (First-Run or On Request)
+
+When the user asks to **configure, tune, or inspect `codex-bridge`** (or before their first Codex run if they want to customize settings):
+
+1. Call `codex_status` (0 tokens) to inspect active `defaults` (`role_presets`, `resolved_role_models`, `max_weekly_quota_pct`, `max_weekly_delta_24h_pct`, `max_turn_blended_tokens`, `max_tool_calls_by_role`, `max_model_steps_by_role`, `max_wait_seconds`, `events_root`, `bridge_pid`, `auto_compact`, `config_path`).
+2. Present the **recommended defaults** clearly in a compact table and ask the user whether to keep them or customize:
+   - **Models & Effort**: `code` (`latest`, `medium`), `review` (`latest`, `high`), `brainstorm` (`latest`, `high`) — auto-resolves the newest available model from `model/list` (supports `latest:<family>` or any explicit pinned model ID)
+   - **Quota & Budget Guardrails**: Weekly hard stop `80%`, rolling 24h delta cap `+20%`, per-turn blended ceiling `500,000`, zero silent paid-credit spend
+   - **Anti-Loop Checkpoints**: `code` `200 steps / 300 tools`, `review/brainstorm` `120 steps / 200 tools`
+   - **P1 Event Bridge & Timeout Safety**: Concurrent stdio `tools/call` dispatch, atomic `<events_dir>/000001.json` + untruncated `result.json` (SHA-256 verified), `codex_wait` capped at `150s` (safely under 180s MCP hard timeout)
+   - **Warm Auto-Compact Watchdog**: Enabled, `40–52 min` idle window, `>= 200K` context tokens (0 LLM orchestration tokens)
+   - **Optional Local Fleet Monitor (`npu-top` / GPU cache)**: Disabled by default; enable for 0-token cluster availability in `codex_status` (`http://127.0.0.1:8788/api/agent/servers`) via `python scripts/setup.py --yes --enable-fleet-monitor`.
+3. To apply user changes cleanly, either edit `codex_bridge.config.json` in the plugin root (or `$PLUGIN_DATA/codex_bridge.config.json`) or guide the user to run `python scripts/setup.py` (`./install.ps1` / `./install.sh`), then reload the plugin.
+
+---
+
+## Activation Gate & Anti-Burn Rules (Mandatory)
+
+**Never invoke Codex silently, by default, or in unattended loops.**
+
+1. **Per-Task / Per-Milestone Explicit Authorization**:
+   - Invoke `codex_start` / `codex_fork_review` ONLY when the user explicitly requests Codex/GPT help, or after proposing it and getting explicit confirmation.
+   - Never treat one approval as a blank check for unattended overnight or multi-wave loops.
+2. **Hard Circuit Breakers (Physically Enforced Inside `codex-bridge` MCP)**:
+   - **Service Tier Locked**: Always `"default"` (blocks `priority` / `ultrafast` multipliers unless explicitly approved).
+   - **Weekly Quota Ceiling**: Hard stop at `>= 80%` (configurable).
+   - **Rolling 24h Weekly Quota Delta Cap**: Hard stop at `>= +20%` within 24h (configurable).
+   - **Zero Silent Paid-Credit Spend**: Hard stop on `100%` weekly/burst, `ordinaryUsageAllowed=false`, `spendControlReached=true`, or any `credits.balance` drop `> 0.01` within the same weekly window.
+   - **Soft Wrap-Up Steer → Idempotent `turn/interrupt`**: Approaching per-turn ceilings (8 steps before cap, 90% tools, or 85% tokens), `codex-bridge` injects a single soft `turn/steer` asking Codex to wrap up cleanly. If still exceeded, it fires `turn/interrupt` (with a background grace timer advancing to `interrupt_timeout` even if nobody calls `codex_wait`), preserving the warm thread & Prompt Cache and returning `status="paused_by_guard"` with `guard_kind`:
+     - **`guard_kind == "step_checkpoint"`**: Inspect `recent_actions` and repo state. If Codex is making genuine forward progress (not looping) and quota is healthy, **autonomously resume on the same warm `thread_id`** without blocking on user input. If looping, stop and report.
+     - **`guard_kind == "hard_budget_stop"`**: Hard stop — report exact metrics to the user and require explicit approval before continuing.
+3. **Forbidden Self-Bypass Flags**:
+   - Unless the user explicitly requests that specific override in plain words, NEVER pass:
+     - `override_24h_quota: true` (or raising `max_weekly_delta_24h_pct`)
+     - `override_quota: true`
+     - `allow_credit_spend: true`
+     - `allow_elevated_tier: true`
+     - `allow_xhigh: true` (pre-authorized by the user for `max` on deep analysis / deep thinking tasks, and `review`/`brainstorm` may auto-escalate to `xhigh` after 2 unsuccessful `high` attempts when `review_auto_xhigh=true`, still protected by quota/credit/token guards; `ultra` remains blocked without explicit user approval).
+
+---
+
+## Standard Proxy Workflow (Hardened P1 Event Bridge)
+
+1. **Align with User (3–5 Plain Bullets)**:
+   - Confirm goal, target files, chosen role/effort (`code`: `medium` default; `high` for hardcore low-level/concurrency/5+ file refactors; `warm low` for mechanical follow-ups), and optionally check quota via `codex_status` (0 tokens).
+2. **Start or Reuse a Warm Thread (`codex_start`)**:
+   - **User-Pinned Thread Priority**: If the user provided or created a `thread_id`, **always reuse that exact `thread_id`**.
+   - **Agent Worker Threads**: Check `codex_status` → `reusable_threads`:
+     - Same `cwd` / related work & `idle_minutes <= 50` (`reuse_warm`): **pass the existing `thread_id`** to preserve Prompt Cache.
+     - `idle_minutes > 60` (`kv_likely_expired_open_fresh`) or `last_context_tokens >= 250K` when pivoting topics: **start a fresh thread**.
+     - Idle threads at `40–52 min` with `>= 200K` context are automatically compacted while warm by the local Python watchdog (`thread/compact/start`, 0 LLM orchestration cost).
+   - **High-Precision Brief**: Include exact file paths, line ranges, key signatures, invariants, and verification commands directly in `prompt` so Codex owns `Implement → Run → Verify → Self-Fix` end-to-end.
+3. **Zero-Polling Async Wakeup (Recommended for Long Turns)**:
+   - Pass `wait_seconds=5` to `codex_start` to return quickly with `thread_id`, `turn_id`, `watch_key`, `events_dir`, `instance_id`, `bridge_pid`, and `event_seq`.
+   - If `status == "in_progress"`, spawn the 0-token local watcher as a background command (`WaitMsBeforeAsync=500`):
+     ```bash
+     python -B <plugin_root>/scripts/watch_codex_turn.py \
+       --watch-dir <events_dir> --watch-key <watch_key> \
+       --instance-id <instance_id> --thread-id <thread_id> --turn-id <turn_id> \
+       --after-seq <event_seq> --bridge-pid <bridge_pid>
+     ```
+   - End your turn and sleep cleanly until notified (do not invent fake parallel chores just to stay busy).
+   - On wakeup, verify exit code (`0` = event delivered, `2` = `bridge_exited`, `3` = `reconciliation_required`, `124` = `watch_timeout`) and call `codex_poll(thread_id=..., turn_id=..., detail="full")` for the authoritative state. If `agent_message_truncated=true`, read the complete untruncated `result.json` at `full_output_path`.
+4. **Synchronous Waiting & Two-Way Interactions**:
+   - If waiting synchronously with `codex_wait(thread_id=...)`, **omit `wait_seconds`** so the adaptive window (`120s → 150s`, safely under 180s MCP timeouts) applies automatically.
+   - `codex_steer` injects mid-turn corrections without restarting the thread.
+   - `status == "needs_user_response"` → translate Codex's question/approval request clearly for the user, then forward their decision via `codex_respond` (supports optional `request_id` for queued requests and reports `delivery_unknown` on transport failure so you can reconcile before retrying).
+   - `status == "protocol_error"` → inspect `error.raw_status` and reconcile via `codex_poll` / repo state before continuing.
+   - `status == "paused_by_guard"` → handle `step_checkpoint` vs `hard_budget_stop` per the rules above.
+   - `status == "blocked"` → report the exact circuit-breaker reason and stop.
+5. **Diff Audit & Targeted Second Opinion**:
+   - Handle routine diff reviews and summaries directly in Gemini.
+   - Use `codex_fork_review` (strictly `read-only`, preserves parent coding thread) or `codex_start(role="brainstorm", ...)` specifically for **targeted hard-problem breakthroughs** (start at `high`; escalate to `xhigh` if 2 `high` attempts do not converge).
+6. **Close Completed Threads (`codex_close`)**:
+   - Call `codex_close(thread_id=...)` when a task is completely finished and verified to release `app-server` memory.
+
+---
+
+## Default Role Presets
+
+| Role | Default Model | Default Effort | Sandbox | Typical Use |
+| :--- | :--- | :--- | :--- | :--- |
+| `code` | `latest` (auto-resolved via `model/list`, fallback `~/.codex/config.toml`) | `medium` (`high` for hardcore low-level/concurrency; `warm low` for mechanical follow-ups) | `workspace-write` | Heavy multi-file implementation & self-fixing test loops |
+| `review` | `latest` (auto-resolved via `model/list`, fallback `~/.codex/config.toml`) | `high` (`xhigh` after 2 failed `high` attempts) | `read-only` | Forked read-only audit via `codex_fork_review` |
+| `brainstorm` | `latest` (auto-resolved via `model/list`, fallback `~/.codex/config.toml`) | `high` (`xhigh` after 2 failed `high` attempts) | `read-only` | Deep root-cause analysis on hard bugs or perf gaps |

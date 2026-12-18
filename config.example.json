@@ -1,0 +1,120 @@
+{
+  "_comment": "Copy to omni_bridge.config.json (or codex_bridge.config.json) to customize. Explicit backend selection only (no auto-routing).",
+  "enable_legacy_codex_aliases": true,
+  "backends": {
+    "codex": {
+      "enabled": true,
+      "roles": {
+        "code": {
+          "model": "latest",
+          "effort": "medium",
+          "sandbox": "workspace-write"
+        },
+        "review": {
+          "model": "latest",
+          "effort": "high",
+          "sandbox": "read-only"
+        },
+        "brainstorm": {
+          "model": "latest",
+          "effort": "high",
+          "sandbox": "read-only"
+        },
+        "council": {
+          "model": "latest",
+          "effort": "max",
+          "sandbox": "read-only"
+        }
+      }
+    },
+    "claude": {
+      "enabled": true,
+      "binary": "auto",
+      "default_model": "magpie",
+      "magpie_gateway_url": "http://127.0.0.1:3425",
+      "roles": {
+        "code": {
+          "effort": "high",
+          "permission_mode": "acceptEdits",
+          "max_budget_usd": 2.0
+        },
+        "review": {
+          "effort": "high",
+          "permission_mode": "plan",
+          "max_budget_usd": 1.0
+        },
+        "brainstorm": {
+          "effort": "max",
+          "permission_mode": "plan",
+          "max_budget_usd": 1.0
+        },
+        "council": {
+          "effort": "max",
+          "permission_mode": "plan",
+          "max_budget_usd": 1.5
+        }
+      }
+    }
+  },
+  "council": {
+    "default_backend": "codex",
+    "max_rounds": 2,
+    "strict_read_only": true
+  },
+  "magpie": {
+    "enabled": true,
+    "gateway_url": "http://127.0.0.1:3425",
+    "cli_path": "auto"
+  },
+  "output_limits": {
+    "inline_agent_message_chars": 5000,
+    "inline_diff_preview_chars": 2000
+  },
+  "roles": {
+    "code": {
+      "model": "latest",
+      "effort": "medium",
+      "sandbox": "workspace-write"
+    },
+    "review": {
+      "model": "latest",
+      "effort": "high",
+      "sandbox": "read-only"
+    },
+    "brainstorm": {
+      "model": "latest",
+      "effort": "high",
+      "sandbox": "read-only"
+    }
+  },
+  "limits": {
+    "max_weekly_quota_pct": 80.0,
+    "max_weekly_delta_24h_pct": 100.0,
+    "max_turn_blended_tokens": 500000,
+    "max_tool_calls_by_role": {
+      "code": 300,
+      "review": 200,
+      "brainstorm": 200
+    },
+    "max_model_steps_by_role": {
+      "code": 200,
+      "review": 120,
+      "brainstorm": 120
+    },
+    "max_xhigh_24h": 3,
+    "review_auto_xhigh": true
+  },
+  "auto_compact": {
+    "enabled": true,
+    "idle_minutes": 40.0,
+    "max_idle_minutes": 52.0,
+    "min_context_tokens": 200000,
+    "poll_seconds": 60.0
+  },
+  "fleet_monitor": {
+    "enabled": false,
+    "type": "npu-top",
+    "url": "http://127.0.0.1:8788"
+  },
+  "disable_multi_agent": true
+}
