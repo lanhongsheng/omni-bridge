@@ -198,7 +198,7 @@ class TestDshBackend(unittest.TestCase):
             )
             st = bridge.tool_omni_status()
             self.assertIn("dsh", st["backends"])
-            self.assertEqual(st["server"]["version"], "1.2.0")
+            self.assertEqual(st["server"]["version"], "1.2.1")
 
             with mock.patch.object(dsh, "_binary", return_value="fake-dsh"), mock.patch.object(
                 dsh,

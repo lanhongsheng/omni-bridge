@@ -54,7 +54,7 @@ from server.core.magpie_quota import DEFAULT_MAGPIE_GATEWAY_URL, fetch_magpie_qu
 from server.core.workspace_threads import WorkspaceThreadStore
 
 OMNI_SERVER_NAME = "omni-bridge"
-OMNI_SERVER_VERSION = "1.2.0"
+OMNI_SERVER_VERSION = "1.2.1"
 MCP_PROTOCOL_VERSION = legacy_codex.MCP_PROTOCOL_VERSION
 
 
@@ -91,7 +91,7 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["get", "set_mode", "pin_thread", "clear_thread", "list_workspaces", "reload_account", "relock_thread"],
+                    "enum": ["get", "set_mode", "pin_thread", "clear_thread", "list_workspaces", "reload_account", "relock_thread", "lock_all"],
                     "default": "get",
                 },
                 "mode": {
@@ -409,6 +409,27 @@ class OmniBridge:
             output_limits=output_limits,
         )
 
+        # Auto-lock all local Codex sessions in background on startup (only for real CodexBridge)
+        if self._auto_lock_enabled() and isinstance(self.codex, legacy_codex.CodexBridge):
+            threading.Thread(
+                target=self._startup_auto_lock_worker,
+                daemon=True,
+                name="omni-auto-lock-startup",
+            ).start()
+
+    def _startup_auto_lock_worker(self) -> None:
+        try:
+            import time
+
+            time.sleep(0.8)
+            self.codex.tool_lock_all_local_threads()
+        except Exception as exc:
+            legacy_codex.log_err(f"startup auto-lock warning: {exc}")
+
+    def _auto_lock_enabled(self) -> bool:
+        threads_cfg = self.omni_config.get("threads") or {}
+        return bool(threads_cfg.get("auto_lock_local_threads", True))
+
     @property
     def legacy_aliases_enabled(self) -> bool:
         return bool(self.omni_config.get("enable_legacy_codex_aliases", True))
@@ -525,6 +546,7 @@ class OmniBridge:
                 "collaboration": self._collaboration_snapshot(),
                 "threads": {
                     "auto_reuse_workspace_default": self._auto_reuse_enabled(),
+                    "auto_lock_local_threads": self._auto_lock_enabled(),
                     "store_path": str(self.workspace_threads.store_path),
                     "workspace_defaults": self.workspace_threads.list_defaults(),
                 },
@@ -615,8 +637,19 @@ class OmniBridge:
                     if item.get("thread_id"):
                         targets.append({"thread_id": str(item["thread_id"]), "cwd": str(item.get("cwd") or "")})
             if hasattr(self.codex, "tool_reload_account"):
-                return self.codex.tool_reload_account(relock_targets=targets)
+                try:
+                    return self.codex.tool_reload_account(
+                        relock_targets=targets,
+                        lock_all_local=self._auto_lock_enabled(),
+                    )
+                except TypeError:
+                    return self.codex.tool_reload_account(relock_targets=targets)
             return {"status": "error", "error": "Codex backend does not support tool_reload_account."}
+
+        if action == "lock_all":
+            if hasattr(self.codex, "tool_lock_all_local_threads"):
+                return self.codex.tool_lock_all_local_threads()
+            return {"status": "error", "error": "Codex backend does not support tool_lock_all_local_threads."}
 
         if action == "relock_thread":
             cwd = str(args.get("cwd") or "").strip()

@@ -70,6 +70,7 @@ DEFAULT_OMNI_CONFIG: Dict[str, Any] = {
     },
     "threads": {
         "auto_reuse_workspace_default": True,
+        "auto_lock_local_threads": True,
     },
     "backends": {
         "codex": {

@@ -6,7 +6,8 @@
     "quota_advisory_threshold_pct": 70.0
   },
   "threads": {
-    "auto_reuse_workspace_default": true
+    "auto_reuse_workspace_default": true,
+    "auto_lock_local_threads": true
   },
   "backends": {
     "codex": {

@@ -29,6 +29,7 @@ import os
 import queue
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -1402,6 +1403,7 @@ class CodexBridge:
         # State across warm threads
         self._threads: Dict[str, Dict[str, Any]] = {}  # thread_id -> metadata & cumulative blended tokens
         self._active_turns: Dict[str, ActiveTurnState] = {}  # thread_id -> latest ActiveTurnState
+        self._manually_unlocked_threads: set = set()
         self._latest_quota: Optional[Dict[str, Any]] = None
 
         # Pre-expiration idle warm auto-compact watchdog config & state
@@ -3303,6 +3305,7 @@ class CodexBridge:
         resumed_obj = (r_resp.get("result") or {}).get("thread") or {}
         resolved_model = str(resumed_obj.get("model") or "default")
         with self._lock:
+            self._manually_unlocked_threads.discard(tid)
             self._threads[tid] = {
                 "role": "code",
                 "model": resolved_model,
@@ -3318,8 +3321,103 @@ class CodexBridge:
             }
         return {"status": "ok", "thread_id": tid, "cwd": resolved_cwd, "locked": True}
 
-    def tool_reload_account(self, relock_targets: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
-        """Recycles codex app-server to pick up a switched Codex account and optionally re-locks primary threads."""
+    @staticmethod
+    def _strip_win_extended_prefix(p: Any) -> str:
+        s = str(p or "").strip()
+        if s.startswith("\\\\?\\"):
+            s = s[4:]
+        return s
+
+    @classmethod
+    def discover_local_codex_threads(cls) -> List[Dict[str, str]]:
+        """Discovers all non-archived, non-subagent local Codex sessions from ~/.codex/state_5.sqlite."""
+        codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
+        db_path = codex_home / "state_5.sqlite"
+        if not db_path.exists():
+            return []
+        out: List[Dict[str, str]] = []
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            rows = conn.execute(
+                "SELECT id, cwd, rollout_path FROM threads "
+                "WHERE archived = 0 AND (source IS NULL OR source NOT LIKE '%subagent%') "
+                "ORDER BY updated_at DESC"
+            ).fetchall()
+            for tid, cwd, rollout_path in rows:
+                t_id = str(tid or "").strip()
+                if not t_id:
+                    continue
+                rp = cls._strip_win_extended_prefix(rollout_path)
+                if rp and not os.path.exists(rp):
+                    continue
+                out.append({
+                    "thread_id": t_id,
+                    "cwd": cls._strip_win_extended_prefix(cwd),
+                })
+        except Exception as exc:
+            log_err(f"discover_local_codex_threads warning: {exc}")
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        return out
+
+    def tool_lock_all_local_threads(self, skip_ids: Optional[set] = None) -> Dict[str, Any]:
+        """Resumes and locks all non-archived local Codex sessions unless manually unlocked."""
+        self.ensure_started()
+        discovered = self.discover_local_codex_threads()
+        skip = set(skip_ids or ())
+        with self._lock:
+            already = set(self._threads.keys())
+            unlocked = set(self._manually_unlocked_threads)
+
+        locked: List[str] = []
+        already_locked: List[str] = []
+        skipped_unlocked: List[str] = []
+        skipped_busy: List[str] = []
+        errors: List[Dict[str, str]] = []
+
+        for item in discovered:
+            tid = item["thread_id"]
+            if tid in already:
+                already_locked.append(tid)
+                continue
+            if tid in unlocked or tid in skip:
+                skipped_unlocked.append(tid)
+                continue
+            res = self.tool_relock_thread(tid, cwd=item.get("cwd") or None)
+            if res.get("status") == "ok":
+                locked.append(tid)
+            else:
+                err_msg = str(res.get("error") or "")
+                if "already has an active writer" in err_msg:
+                    skipped_busy.append(tid)
+                else:
+                    errors.append({"thread_id": tid, "error": err_msg})
+
+        log_err(
+            f"auto-lock local threads summary: locked={len(locked)}, already={len(already_locked)}, "
+            f"busy={len(skipped_busy)}, unlocked={len(skipped_unlocked)}, errors={len(errors)}"
+        )
+        return {
+            "status": "ok",
+            "total_discovered": len(discovered),
+            "locked": locked,
+            "already_locked": already_locked,
+            "skipped_manually_unlocked": skipped_unlocked,
+            "skipped_busy": skipped_busy,
+            "errors": errors,
+        }
+
+    def tool_reload_account(
+        self,
+        relock_targets: Optional[List[Dict[str, str]]] = None,
+        lock_all_local: bool = False,
+    ) -> Dict[str, Any]:
+        """Recycles codex app-server to pick up a switched Codex account and optionally re-locks primary/local threads."""
         with self._lock:
             active = [t.thread_id for t in self._active_turns.values() if t.status == "in_progress"]
             if active:
@@ -3338,15 +3436,22 @@ class CodexBridge:
             tid = str(item.get("thread_id") or "").strip()
             if tid:
                 relocked.append(self.tool_relock_thread(tid, cwd=item.get("cwd")))
-        return {
+        lock_all_summary = self.tool_lock_all_local_threads() if lock_all_local else None
+        out: Dict[str, Any] = {
             "status": "ok",
             "reloaded": True,
             "quota": quota,
             "relocked_threads": relocked,
         }
+        if lock_all_summary is not None:
+            out["lock_all_summary"] = lock_all_summary
+        return out
 
     def tool_close(self, args: Dict[str, Any]) -> Dict[str, Any]:
         thread_id = str(args.get("thread_id") or "").strip()
+        if thread_id:
+            with self._lock:
+                self._manually_unlocked_threads.add(thread_id)
         if not thread_id:
             return {"status": "error", "error": "thread_id is required."}
         # If an active turn is still running, interrupt it first

@@ -90,6 +90,9 @@ class FakeCodexBridge:
         self.relocked.append(rec)
         return rec
 
+    def tool_lock_all_local_threads(self, skip_ids=None):
+        return {"status": "ok", "total_discovered": 2, "locked": ["t-1", "t-2"], "already_locked": [], "skipped_busy": []}
+
     def tool_interrupt(self, args):
         return {"status": "interrupted"}
 
@@ -317,6 +320,10 @@ class TestCouncilAndOmniBridge(unittest.TestCase):
         self.assertEqual(lock["status"], "ok")
         self.assertTrue(lock["locked"])
         self.assertEqual(lock["thread_id"], "t-main-123")
+
+        lock_all = self.bridge.tool_omni_config({"action": "lock_all"})
+        self.assertEqual(lock_all["status"], "ok")
+        self.assertEqual(lock_all["locked"], ["t-1", "t-2"])
 
     def test_council_blocks_beyond_max_rounds(self) -> None:
         res = self.bridge.tool_omni_council({
