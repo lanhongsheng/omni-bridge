@@ -22,9 +22,14 @@
   - **OpenAI Codex 后端（`backend="codex"`，`codex app-server --stdio`）**：热线程复用（~95%–99% Prompt Cache 命中）、常驻锁线程且 Codex 桌面端实时可见、Windows 商店版 `OpenAI.Codex` 自动发现、`low/medium/high/xhigh/max/ultra` 全档位思考强度、周额度硬熔断与零静默扣费保护、以及过期前自动热压缩看门狗。
   - **Claude Code 后端（`backend="claude"`，`claude -p --output-format stream-json`）**：原生无头流式接入、会话持久化（`--resume`）、只读分叉审查（`--fork-session` + `--permission-mode plan` + 禁用写入工具）、单次 `--max-budget-usd` 预算上限、Windows `stdin=DEVNULL` 零空等启动，并无缝经由本机 **Magpie**（`http://127.0.0.1:3425`）驱动 GLM-5.4、DeepSeek V4 Pro、Kimi K3.1 Pro 等模型。
   - **DeepSeek Harness 后端（`backend="dsh"`，`dsh --profile headless --json -`）**：原生无头 NDJSON 流式接入（通过 `stdin` 传长任务避免 Windows 命令行长度限制）、`--session-id` 会话续接、`--permission-mode read-only` / `workspace-write` + `--approval-policy never` 权限隔离、工具/步数护栏，且与 DeepSeek Harness 桌面端 / TUI 共用持久化会话，随时可人工接管。
-- **双脑深度协商（Dual-Brain Deep Council · `omni_council`）**
-  - 面对最深度分析、核心架构拍板、疑难根因定位或实验方案设计，不再只是简单转发：由 **Gemini 先独立形成立场与假设**，再通过 `omni_council` 调用严格**只读**的对等大脑（默认 Codex `effort="max"`，亦可选 `claude` 或 `dsh`）进行**反迎合对抗质疑**。
-  - 严格限定最多 2 轮收敛，自动将每轮协商落盘至 `<events_dir>/council/<council_id>/round_01.json`，达成《双脑共识决议》后再交由执行层落地。
+- **按项目持久化主会话 & 切号自动识别**：
+  - 按工作区目录（`cwd`）持久化绑定默认 Codex 主会话，跨 Antigravity 对话、`/compact`、重启和任意空闲时长均自动续聊（废除 50 分钟劝退重开逻辑，依托 Codex 自动压缩防止上下文失控），仅在显式传 `new_thread=true` 时开启隔离会话。
+  - 空闲时自动感知 `~/.codex/auth.json` 变更，并提供 `omni_config(action="reload_account"|"relock_thread")` 在切换 Codex 账号后一键热重载并重新锁定主会话。
+- **4 档可配置 Gemini ↔ Codex 分工占比（`omni_config`）**：
+  - 无需重启 Antigravity，随时口头切换工作分工档位：`codex_heavy`（约 15/85，默认）、`balanced`（约 50/50）、`gemini_heavy`（约 85/15 省 Codex 模式）、`gemini_only`（100/0 物理暂停 Codex），并支持周额度温和提醒（默认 70%，绝不擅自切换）。
+- **双脑深度协商（Dual-Brain Deep Council · `omni_council` 原生 `thread/fork`）**
+  - 面对最深度分析、核心架构拍板、疑难根因定位或实验方案设计，由 **Gemini 先独立形成立场与假设**，再通过 `omni_council` 调用严格**只读**的对等大脑（默认 Codex `effort="max"`，亦可选 `claude` 或 `dsh`）进行**反迎合对抗质疑**。
+  - Codex 模式下第 1 轮默认原生 `thread/fork` 自项目主会话，100% 瞬间继承历史语境并命中 Prompt Cache，且绝不污染主会话；严格限定最多 2 轮收敛，落盘至 `<events_dir>/council/<council_id>/round_01.json`，达成《双脑共识决议》后无缝交回项目主会话落地执行。
 - **统一 P1 0-Token 事件桥与上下文保护**
   - 原子编号事件（`<events_dir>/000001.json`）+ `scripts/watch_turn.py --watch-dir <events_dir>` 后台 0-Token 异步唤醒，彻底消除轮询烧额度。
   - 完整不截断的 `agent_message` 与 `diff` 落盘至 `result.json`（带 SHA-256 校验）；内联预览收紧至 `5000 / 2000` 字符，保护 Gemini 上下文。

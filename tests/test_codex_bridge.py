@@ -866,9 +866,10 @@ class McpStdioAndSetupTests(unittest.TestCase):
             self.assertIn("thr-warm", res)
             self.assertEqual(res["thr-warm"]["recommendation"], "reuse_warm")
             self.assertEqual(res["thr-warm"]["last_context_tokens"], 120000)
-            self.assertEqual(res["thr-large"]["recommendation"], "reuse_same_task_only_large_ctx")
-            self.assertEqual(res["thr-old"]["recommendation"], "kv_likely_expired_open_fresh")
-            self.assertNotIn("thr-ancient", res)
+            self.assertEqual(res["thr-large"]["recommendation"], "reuse_warm_large_ctx")
+            self.assertEqual(res["thr-old"]["recommendation"], "reuse_persisted_primary")
+            self.assertIn("thr-ancient", res)
+            self.assertEqual(res["thr-ancient"]["recommendation"], "reuse_persisted_primary")
 
     def test_17_adaptive_wait_window_schedule_and_reset(self) -> None:
         """Verifies adaptive wait schedule escalates 120->150s (strictly under 180s MCP timeout)."""

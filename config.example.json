@@ -1,6 +1,13 @@
 {
   "_comment": "Copy to omni_bridge.config.json (or codex_bridge.config.json) to customize. Explicit backend selection only (no auto-routing).",
   "enable_legacy_codex_aliases": true,
+  "collaboration": {
+    "mode": "codex_heavy",
+    "quota_advisory_threshold_pct": 70.0
+  },
+  "threads": {
+    "auto_reuse_workspace_default": true
+  },
   "backends": {
     "codex": {
       "enabled": true,
@@ -87,7 +94,8 @@
   "council": {
     "default_backend": "codex",
     "max_rounds": 2,
-    "strict_read_only": true
+    "strict_read_only": true,
+    "fork_from_primary": true
   },
   "magpie": {
     "enabled": true,

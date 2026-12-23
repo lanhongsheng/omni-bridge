@@ -874,16 +874,19 @@ class UsageLedger:
         self,
         *,
         warm_minutes: float = DEFAULT_WARM_KV_MINUTES,
-        lookback_minutes: float = 120.0,
+        lookback_minutes: float = 10080.0,
         large_ctx_tokens: int = DEFAULT_LARGE_CTX_TOKENS,
         in_progress_ids: Optional[set] = None,
     ) -> List[Dict[str, Any]]:
-        """Lists recently active threads from the ledger with KV-cache reuse recommendations.
+        """Lists recently active threads from the ledger with persistence-first reuse advice.
 
-        Empirical server KV retention is ~60 min:
-        - <= 50 min idle & < 250K ctx -> `reuse_warm` (prefer passing thread_id)
-        - <= 50 min idle & >= 250K ctx -> `reuse_same_task_only_large_ctx`
-        - > 50 min idle -> `kv_likely_expired_open_fresh` (fresh thread is cheaper than cold-resuming)
+        Codex has built-in auto-compaction (plus warm pre-expiration compaction in the bridge),
+        so idle threads past 50 min should still be reused as persisted workspace primaries rather
+        than spawning fragmented fresh sessions:
+        - <= 50 min idle & < 250K ctx -> `reuse_warm` (KV cache hot)
+        - <= 50 min idle & >= 250K ctx -> `reuse_warm_large_ctx`
+        - > 50 min idle & compacted -> `reuse_persisted_compacted`
+        - > 50 min idle -> `reuse_persisted_primary` (resume existing workspace thread; auto-compact protects context)
         """
         now = utc_now()
         entries = self.recent_entries(hours=lookback_minutes / 60.0)
@@ -955,14 +958,14 @@ class UsageLedger:
             if rec["thread_id"] in in_prog:
                 advice = "in_progress"
             elif compacted:
-                advice = "reuse_warm_compacted" if idle_min <= warm_minutes else "compacted_low_cold_resume_cost"
+                advice = "reuse_warm_compacted" if idle_min <= warm_minutes else "reuse_persisted_compacted"
             elif idle_min <= warm_minutes:
                 if ctx is not None and ctx >= large_ctx_tokens:
-                    advice = "reuse_same_task_only_large_ctx"
+                    advice = "reuse_warm_large_ctx"
                 else:
                     advice = "reuse_warm"
             else:
-                advice = "kv_likely_expired_open_fresh"
+                advice = "reuse_persisted_primary"
 
             out.append(
                 {
@@ -1392,6 +1395,7 @@ class CodexBridge:
 
         self._proc: Optional[subprocess.Popen[str]] = None
         self._initialized = False
+        self._auth_fingerprint: Optional[Tuple[int, int]] = None
         self._next_rpc_id = 1
         self._pending_rpcs: Dict[int, Dict[str, Any]] = {}
 
@@ -1593,11 +1597,34 @@ class CodexBridge:
 
     # ---- Subprocess & JSON-RPC Transport ----
 
+    @staticmethod
+    def _read_auth_fingerprint() -> Optional[Tuple[int, int]]:
+        try:
+            auth_path = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")) / "auth.json"
+            if auth_path.exists():
+                st = auth_path.stat()
+                return (int(st.st_mtime_ns), int(st.st_size))
+        except Exception:
+            pass
+        return None
+
     def ensure_started(self) -> None:
         with self._lock:
+            cur_fp = self._read_auth_fingerprint()
             if self._proc is not None and self._proc.poll() is None and self._initialized:
-                return
-            self._shutdown_locked()
+                # Auto-recycle app-server if user switched Codex accounts (~/.codex/auth.json changed) and no turn is running
+                has_active = any(t.status == "in_progress" for t in self._active_turns.values())
+                if cur_fp is not None and self._auth_fingerprint is not None and cur_fp != self._auth_fingerprint and not has_active:
+                    log_err("Detected ~/.codex/auth.json change (account switch); recycling codex app-server.")
+                    self._threads.clear()
+                    self._latest_quota = None
+                    self._shutdown_locked()
+                else:
+                    return
+            else:
+                self._shutdown_locked()
+
+            self._auth_fingerprint = cur_fp
 
             base_cmd = resolve_codex_base_cmd()
             cmd = base_cmd + [
@@ -3252,6 +3279,71 @@ class CodexBridge:
                 return turn.snapshot()
             self._trigger_interrupt_locked(turn, reason, source="manual")
         return self.wait_for_turn(thread_id, wait_seconds=INTERRUPT_GRACE_SECONDS + 1.0)
+
+    def tool_relock_thread(self, thread_id: str, cwd: Optional[str] = None) -> Dict[str, Any]:
+        """Resumes a Codex thread in app-server so omni-bridge holds its writer lock."""
+        tid = str(thread_id or "").strip()
+        if not tid:
+            return {"status": "error", "error": "thread_id is required."}
+        self.ensure_started()
+        resolved_cwd = str(Path(cwd).resolve()) if cwd and os.path.isdir(cwd) else os.getcwd()
+        resume_params: Dict[str, Any] = {
+            "threadId": tid,
+            "cwd": resolved_cwd,
+            "approvalPolicy": "never",
+            "sandbox": "workspace-write",
+            "serviceTier": "default",
+            "config": self._build_thread_config_overrides("default"),
+        }
+        if self.developer_instructions:
+            resume_params["developerInstructions"] = self.developer_instructions
+        r_resp = self._rpc_call("thread/resume", resume_params, timeout=30.0)
+        if "error" in r_resp and r_resp["error"]:
+            return {"status": "error", "thread_id": tid, "error": f"thread/resume failed: {r_resp['error']}"}
+        resumed_obj = (r_resp.get("result") or {}).get("thread") or {}
+        resolved_model = str(resumed_obj.get("model") or "default")
+        with self._lock:
+            self._threads[tid] = {
+                "role": "code",
+                "model": resolved_model,
+                "sandbox": "workspace-write",
+                "cwd": resolved_cwd,
+                "total_blended_tokens": -1,
+                "last_context_tokens": 0,
+                "last_activity_at": time.time(),
+                "compacting": False,
+                "last_compacted_at": None,
+                "compact_count": 0,
+                "auto_compact_last_result": None,
+            }
+        return {"status": "ok", "thread_id": tid, "cwd": resolved_cwd, "locked": True}
+
+    def tool_reload_account(self, relock_targets: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+        """Recycles codex app-server to pick up a switched Codex account and optionally re-locks primary threads."""
+        with self._lock:
+            active = [t.thread_id for t in self._active_turns.values() if t.status == "in_progress"]
+            if active:
+                return {
+                    "status": "busy",
+                    "error": f"Cannot reload Codex account while turns are in progress: {active}",
+                }
+            self._threads.clear()
+            self._latest_quota = None
+            self._shutdown_locked()
+
+        self.ensure_started()
+        quota = self.fetch_rate_limits()
+        relocked: List[Dict[str, Any]] = []
+        for item in relock_targets or []:
+            tid = str(item.get("thread_id") or "").strip()
+            if tid:
+                relocked.append(self.tool_relock_thread(tid, cwd=item.get("cwd")))
+        return {
+            "status": "ok",
+            "reloaded": True,
+            "quota": quota,
+            "relocked_threads": relocked,
+        }
 
     def tool_close(self, args: Dict[str, Any]) -> Dict[str, Any]:
         thread_id = str(args.get("thread_id") or "").strip()
