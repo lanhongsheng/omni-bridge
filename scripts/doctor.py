@@ -26,6 +26,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from server import codex_bridge_mcp as legacy_codex
 from server.backends.claude_backend import resolve_claude_binary
+from server.backends.dsh_backend import resolve_dsh_binary
 from server.core.config import load_omni_config
 from server.core.magpie_quota import (
     DEFAULT_MAGPIE_GATEWAY_URL,
@@ -51,6 +52,10 @@ def run_doctor() -> Dict[str, Any]:
     )
     claude_settings = read_claude_magpie_model()
 
+    dsh_bin = resolve_dsh_binary(
+        str(((cfg.get("backends") or {}).get("dsh") or {}).get("binary", "auto"))
+    )
+
     magpie_gw = str((cfg.get("magpie") or {}).get("gateway_url") or DEFAULT_MAGPIE_GATEWAY_URL)
     magpie_quotas = fetch_magpie_quotas(gateway_url=magpie_gw)
 
@@ -65,11 +70,16 @@ def run_doctor() -> Dict[str, Any]:
                 break
 
     return {
-        "ok": py_ok and (bool(codex_cmd) or bool(claude_bin)),
+        "ok": py_ok and (bool(codex_cmd) or bool(claude_bin) or bool(dsh_bin)),
         "python": {"executable": sys.executable, "version": py_ver, "ok": py_ok},
         "config": {"path": str(cfg_path), "loaded": cfg_loaded},
         "codex": {"ok": bool(codex_cmd), "cmd": codex_cmd, "error": codex_err},
         "claude": {"ok": bool(claude_bin), "binary": claude_bin, "settings": claude_settings},
+        "dsh": {
+            "ok": bool(dsh_bin),
+            "binary": dsh_bin,
+            "deepseek_api_key_env_set": bool(os.environ.get("DEEPSEEK_API_KEY")),
+        },
         "magpie": magpie_quotas,
         "git_bash": git_bash,
     }
@@ -92,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         cs = report["claude"]["settings"]
         if cs.get("configured"):
             print(f"       Claude model: {cs.get('model')} (via_magpie={cs.get('via_magpie')})")
+        print(f"[{'OK' if report['dsh']['ok'] else 'WARN'}] DeepSeek Harness (dsh): {report['dsh']['binary'] or 'not found'}")
         mq = report["magpie"]
         if mq.get("available"):
             prov_summary = ", ".join(

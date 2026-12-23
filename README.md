@@ -5,7 +5,7 @@
 <h1 align="center">omni-bridge</h1>
 
 <p align="center">
-  <strong>Multi-backend, budget-guarded local MCP bridge connecting Gemini (Antigravity / Gemini CLI) to OpenAI Codex <code>app-server</code> and Claude Code CLI (with Magpie gateway models) — featuring Dual-Brain Deep Council.</strong>
+  <strong>Multi-backend, budget-guarded local MCP bridge connecting Gemini (Antigravity / Gemini CLI) to OpenAI Codex <code>app-server</code>, Claude Code CLI (with Magpie gateway models), and DeepSeek Harness (<code>dsh</code>) — featuring Dual-Brain Deep Council.</strong>
 </p>
 
 <p align="center">
@@ -20,14 +20,15 @@
 
 ## Core Capabilities
 
-- **Explicit Dual-Backend Execution (`codex` & `claude`, Zero Hidden Auto-Routing)**:
-  - **OpenAI Codex Backend (`codex app-server --stdio`)**: Warm persistent threads (~95%–99% Prompt Cache hit), keep-locked thread ownership, Windows Store `OpenAI.Codex` auto-discovery, `low/medium/high/xhigh/max/ultra` reasoning effort tiers, hard weekly quota & zero-credit-drain circuit breakers, and pre-expiration warm auto-compact watchdog.
-  - **Claude Code Backend (`claude -p --output-format stream-json`)**: Native headless integration with session persistence (`--resume`), forked read-only review (`--fork-session` + `--permission-mode plan` + write tools disallowed), per-turn `--max-budget-usd` guardrails, Windows `stdin=DEVNULL` fast-start, and seamless routing through **Magpie** (`http://127.0.0.1:3425`) for GLM-5.4, DeepSeek V4 Pro, Kimi K3.1 Pro, and more.
+- **Explicit Three-Backend Execution (`codex`, `claude`, `dsh` — Zero Hidden Auto-Routing)**:
+  - **OpenAI Codex (`backend="codex"`, `codex app-server --stdio`)**: Warm persistent threads (~95%–99% Prompt Cache hit), keep-locked thread ownership visible in Codex Desktop, Windows Store `OpenAI.Codex` auto-discovery, `low/medium/high/xhigh/max/ultra` reasoning effort tiers, hard weekly quota & zero-credit-drain circuit breakers, and pre-expiration warm auto-compact watchdog.
+  - **Claude Code (`backend="claude"`, `claude -p --output-format stream-json`)**: Native headless integration with session persistence (`--resume`), forked read-only review (`--fork-session` + `--permission-mode plan` + write tools disallowed), per-turn `--max-budget-usd` guardrails, Windows `stdin=DEVNULL` fast-start, and seamless routing through **Magpie** (`http://127.0.0.1:3425`) for GLM-5.4, DeepSeek V4 Pro, Kimi K3.1 Pro, and more.
+  - **DeepSeek Harness (`backend="dsh"`, `dsh --profile headless --json -`)**: Native headless NDJSON integration over stdin, persisted session resumption (`--session-id`), strict `--permission-mode read-only` vs `workspace-write` + `--approval-policy never` isolation, tool/step guardrails, and instant human takeover via DeepSeek Harness Desktop or `dsh tui --resume <session_id>`.
 - **Dual-Brain Deep Council (`omni_council`)**:
-  - For high-stakes architecture, root-cause diagnosis, and experiment design, Gemini first forms an independent thesis and invokes a strictly **read-only** peer brain (default Codex `effort="max"`, or Claude) with an anti-sycophancy critique protocol.
+  - For high-stakes architecture, root-cause diagnosis, and experiment design, Gemini first forms an independent thesis and invokes a strictly **read-only** peer brain (default Codex `effort="max"`, or `claude` / `dsh`) with an anti-sycophancy critique protocol.
   - Converges within `max_rounds = 2`, persists structured round transcripts (`<events_dir>/council/<council_id>/round_01.json`), and hands off an execution-ready Consensus Brief to coding turns.
 - **Unified P1 0-Token Event Bridge & Context Protection**:
-  - Atomic numbered events (`<events_dir>/000001.json`) + `scripts/watch_turn.py` (0-token async wakeup, zero LLM polling).
+  - Atomic numbered events (`<events_dir>/000001.json`) + `scripts/watch_turn.py --watch-dir <events_dir>` (0-token async wakeup, zero LLM polling).
   - Full untruncated `agent_message` & `diff` persisted to `<events_dir>/result.json` with SHA-256 checksum; tight inline previews (`5000` / `2000` chars) keep Gemini's context window lean.
 - **0-Token Magpie Quota Aggregation**:
   - `omni_status` queries `GET http://127.0.0.1:3425/v1/magpie/quotas` (bypassing `HTTP_PROXY`) to display Codex, Zhipu GLM, Kimi, and DeepSeek quotas alongside active threads and sessions in a single call.
@@ -37,10 +38,29 @@
 
 ---
 
+## Recommended Companion: Magpie (`yetone/magpie`)
+
+We strongly recommend pairing `omni-bridge` with [**Magpie**](https://github.com/yetone/magpie) (optional, not required for standalone Codex / Claude / DSH usage):
+
+- **Unified Local Multi-Provider Gateway (`http://127.0.0.1:3425`)**: Connects ChatGPT/Codex, Zhipu GLM, Kimi Code, DeepSeek, and other providers into one local gateway and lets you switch Claude Code's active model in one command (`magpie-cli claude zhipu/glm-5.4`).
+- **0-Token Live Quota Dashboard**: `omni_status` and `scripts/doctor.py` query Magpie's `/v1/magpie/quotas` endpoint directly with zero LLM token consumption so you always know exact remaining quotas across every provider before dispatching work.
+
+---
+
+## Session Visibility & Human Takeover
+
+| Backend | Live / Persisted Session Visibility | Human Takeover |
+| :--- | :--- | :--- |
+| **`codex`** | Visible live in Codex Desktop (locked while bridge owns thread) | Fork chat in Codex Desktop or call `omni_close` to unlock |
+| **`dsh`** | Shared `$DSH_HOME/sessions` store across Desktop / Web / TUI | Open session in DeepSeek Harness Desktop or run `dsh tui --resume <session_id>` |
+| **`claude`** | Persisted under `~/.claude/projects/` | Run `claude --resume <session_id>` in any terminal |
+
+---
+
 ## Quick Start
 
 ```powershell
-# 1. Verify local environment (Python, Codex, Claude Code, Magpie)
+# 1. Verify local environment (Python, Codex, Claude Code, DSH, Magpie)
 python scripts/doctor.py --check
 
 # 2. Run full automated test suite

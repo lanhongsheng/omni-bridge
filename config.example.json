@@ -54,6 +54,34 @@
           "max_budget_usd": 1.5
         }
       }
+    },
+    "dsh": {
+      "enabled": true,
+      "binary": "auto",
+      "profile": "headless",
+      "approval_policy": "never",
+      "roles": {
+        "code": {
+          "sandbox": "workspace-write",
+          "max_tool_calls": 200,
+          "max_model_steps": 120
+        },
+        "review": {
+          "sandbox": "read-only",
+          "max_tool_calls": 100,
+          "max_model_steps": 60
+        },
+        "brainstorm": {
+          "sandbox": "read-only",
+          "max_tool_calls": 100,
+          "max_model_steps": 60
+        },
+        "council": {
+          "sandbox": "read-only",
+          "max_tool_calls": 100,
+          "max_model_steps": 60
+        }
+      }
     }
   },
   "council": {

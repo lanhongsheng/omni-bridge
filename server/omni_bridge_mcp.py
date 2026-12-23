@@ -30,6 +30,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from server import codex_bridge_mcp as legacy_codex
 from server.backends.claude_backend import ClaudeCodeBackend
+from server.backends.dsh_backend import DshBackend
 from server.core.config import load_omni_config
 from server.core.council import (
     DEFAULT_MAX_COUNCIL_ROUNDS,
@@ -40,7 +41,7 @@ from server.core.council import (
 from server.core.magpie_quota import DEFAULT_MAGPIE_GATEWAY_URL, fetch_magpie_quotas
 
 OMNI_SERVER_NAME = "omni-bridge"
-OMNI_SERVER_VERSION = "1.0.0"
+OMNI_SERVER_VERSION = "1.1.0"
 MCP_PROTOCOL_VERSION = legacy_codex.MCP_PROTOCOL_VERSION
 
 
@@ -49,15 +50,15 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
         "name": "omni_status",
         "description": (
             "Return unified status across all omni-bridge backends: Codex warm threads & "
-            "quota guardrails, Claude Code sessions & Magpie model, 0-token Magpie provider "
-            "quotas (Codex/Zhipu/Kimi/DeepSeek), and optional fleet monitor."
+            "quota guardrails, Claude Code sessions & Magpie model, DeepSeek Harness (dsh) "
+            "sessions, 0-token Magpie provider quotas (Codex/Zhipu/Kimi/DeepSeek), and optional fleet monitor."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "omni_start",
         "description": (
-            "Start or continue a turn on an explicitly selected backend ('codex' or 'claude'). "
+            "Start or continue a turn on an explicitly selected backend ('codex', 'claude', or 'dsh'). "
             "No hidden auto-routing. Uses P1 Event Bridge for 0-token async watching."
         ),
         "inputSchema": {
@@ -66,8 +67,8 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "backend": {
                     "type": "string",
-                    "enum": ["codex", "claude"],
-                    "description": "Explicit target backend: 'codex' (OpenAI Codex app-server) or 'claude' (Claude Code CLI / Magpie).",
+                    "enum": ["codex", "claude", "dsh"],
+                    "description": "Explicit target backend: 'codex' (OpenAI Codex app-server), 'claude' (Claude Code CLI / Magpie), or 'dsh' (DeepSeek Harness headless CLI).",
                 },
                 "prompt": {"type": "string", "description": "Task prompt (concise English recommended)."},
                 "cwd": {"type": "string", "description": "Workspace directory."},
@@ -127,7 +128,7 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
                 },
                 "backend": {
                     "type": "string",
-                    "enum": ["codex", "claude"],
+                    "enum": ["codex", "claude", "dsh"],
                     "default": "codex",
                     "description": "Peer brain to deliberate with (default: 'codex').",
                 },
@@ -156,12 +157,12 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_wait",
-        "description": "Wait for a running Codex or Claude turn to finish or hit a guardrail.",
+        "description": "Wait for a running Codex, Claude, or DSH turn to finish or hit a guardrail.",
         "inputSchema": {
             "type": "object",
             "required": ["backend"],
             "properties": {
-                "backend": {"type": "string", "enum": ["codex", "claude"]},
+                "backend": {"type": "string", "enum": ["codex", "claude", "dsh"]},
                 "session_id": {"type": "string"},
                 "thread_id": {"type": "string"},
                 "turn_id": {"type": "string"},
@@ -171,12 +172,12 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_poll",
-        "description": "Non-blocking snapshot of a Codex or Claude turn.",
+        "description": "Non-blocking snapshot of a Codex, Claude, or DSH turn.",
         "inputSchema": {
             "type": "object",
             "required": ["backend"],
             "properties": {
-                "backend": {"type": "string", "enum": ["codex", "claude"]},
+                "backend": {"type": "string", "enum": ["codex", "claude", "dsh"]},
                 "session_id": {"type": "string"},
                 "thread_id": {"type": "string"},
                 "turn_id": {"type": "string"},
@@ -190,7 +191,7 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["backend", "message"],
             "properties": {
-                "backend": {"type": "string", "enum": ["codex", "claude"]},
+                "backend": {"type": "string", "enum": ["codex", "claude", "dsh"]},
                 "session_id": {"type": "string"},
                 "thread_id": {"type": "string"},
                 "message": {"type": "string"},
@@ -204,7 +205,7 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["backend"],
             "properties": {
-                "backend": {"type": "string", "enum": ["codex", "claude"]},
+                "backend": {"type": "string", "enum": ["codex", "claude", "dsh"]},
                 "session_id": {"type": "string"},
                 "thread_id": {"type": "string"},
                 "request_id": {"type": "string"},
@@ -216,12 +217,12 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_fork_review",
-        "description": "Fork an existing Codex thread or Claude session into a strictly read-only review.",
+        "description": "Fork an existing Codex thread or Claude session into a strictly read-only review (or launch a read-only DSH review).",
         "inputSchema": {
             "type": "object",
             "required": ["backend"],
             "properties": {
-                "backend": {"type": "string", "enum": ["codex", "claude"]},
+                "backend": {"type": "string", "enum": ["codex", "claude", "dsh"]},
                 "session_id": {"type": "string"},
                 "thread_id": {"type": "string"},
                 "cwd": {"type": "string"},
@@ -236,12 +237,12 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_interrupt",
-        "description": "Interrupt an active Codex or Claude turn.",
+        "description": "Interrupt an active Codex, Claude, or DSH turn.",
         "inputSchema": {
             "type": "object",
             "required": ["backend"],
             "properties": {
-                "backend": {"type": "string", "enum": ["codex", "claude"]},
+                "backend": {"type": "string", "enum": ["codex", "claude", "dsh"]},
                 "session_id": {"type": "string"},
                 "thread_id": {"type": "string"},
                 "turn_id": {"type": "string"},
@@ -251,12 +252,12 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_close",
-        "description": "Release a Codex thread or remove a Claude session from active tracking.",
+        "description": "Release a Codex thread or remove a Claude/DSH session from active tracking.",
         "inputSchema": {
             "type": "object",
             "required": ["backend"],
             "properties": {
-                "backend": {"type": "string", "enum": ["codex", "claude"]},
+                "backend": {"type": "string", "enum": ["codex", "claude", "dsh"]},
                 "session_id": {"type": "string"},
                 "thread_id": {"type": "string"},
             },
@@ -266,12 +267,13 @@ OMNI_MCP_TOOLS: List[Dict[str, Any]] = [
 
 
 class OmniBridge:
-    """Unified multi-backend coordinator hosting CodexBridge + ClaudeCodeBackend."""
+    """Unified multi-backend coordinator hosting CodexBridge + ClaudeCodeBackend + DshBackend."""
 
     def __init__(
         self,
         codex_bridge: Optional[legacy_codex.CodexBridge] = None,
         claude_backend: Optional[ClaudeCodeBackend] = None,
+        dsh_backend: Optional[DshBackend] = None,
         omni_config: Optional[Dict[str, Any]] = None,
     ) -> None:
         if omni_config is None:
@@ -290,11 +292,18 @@ class OmniBridge:
         self.events_root = getattr(
             self.codex, "events_dir", legacy_codex.resolve_default_events_dir()
         )
-        claude_cfg = (self.omni_config.get("backends") or {}).get("claude") or {}
+        backends_cfg = self.omni_config.get("backends") or {}
+        claude_cfg = backends_cfg.get("claude") or {}
+        dsh_cfg = backends_cfg.get("dsh") or {}
         output_limits = self.omni_config.get("output_limits") or {}
         self.claude = claude_backend or ClaudeCodeBackend(
             events_root=self.events_root,
             config=claude_cfg,
+            output_limits=output_limits,
+        )
+        self.dsh = dsh_backend or DshBackend(
+            events_root=self.events_root,
+            config=dsh_cfg,
             output_limits=output_limits,
         )
 
@@ -319,6 +328,7 @@ class OmniBridge:
     def tool_omni_status(self) -> Dict[str, Any]:
         codex_stat = self.codex.tool_status()
         claude_stat = self.claude.status()
+        dsh_stat = self.dsh.status()
         magpie_cfg = self.omni_config.get("magpie") or {}
         magpie_stat: Dict[str, Any] = {"enabled": False}
         if magpie_cfg.get("enabled", True):
@@ -340,16 +350,17 @@ class OmniBridge:
             "backends": {
                 "codex": codex_stat,
                 "claude": claude_stat,
+                "dsh": dsh_stat,
             },
             "magpie_quotas": magpie_stat,
         }
 
     def tool_omni_start(self, args: Dict[str, Any]) -> Dict[str, Any]:
         backend = str(args.get("backend") or "").strip().lower()
-        if backend not in ("codex", "claude"):
+        if backend not in ("codex", "claude", "dsh"):
             return {
                 "status": "error",
-                "error": "Explicit backend is required ('codex' or 'claude'). Auto-routing is disabled.",
+                "error": "Explicit backend is required ('codex', 'claude', or 'dsh'). Auto-routing is disabled.",
             }
         if backend == "codex":
             res = self.codex.tool_start(self._normalize_codex_args(args))
@@ -357,6 +368,8 @@ class OmniBridge:
             if res.get("thread_id") and not res.get("session_id"):
                 res["session_id"] = res["thread_id"]
             return res
+        if backend == "dsh":
+            return self.dsh.start_turn(args)
         return self.claude.start_turn(args)
 
     def tool_omni_council(self, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -378,7 +391,7 @@ class OmniBridge:
             }
 
         backend = str(args.get("backend") or council_cfg.get("default_backend") or "codex").strip().lower()
-        if backend not in ("codex", "claude"):
+        if backend not in ("codex", "claude", "dsh"):
             return {"status": "error", "error": f"Unsupported council backend: {backend}"}
 
         council_id = str(args.get("council_id") or "").strip() or new_council_id()
@@ -431,7 +444,9 @@ class OmniBridge:
             return res
         if backend == "claude":
             return self.claude.wait_turn(args)
-        return {"status": "error", "error": "backend ('codex' or 'claude') is required."}
+        if backend == "dsh":
+            return self.dsh.wait_turn(args)
+        return {"status": "error", "error": "backend ('codex', 'claude', or 'dsh') is required."}
 
     def tool_omni_poll(self, args: Dict[str, Any]) -> Dict[str, Any]:
         backend = str(args.get("backend") or "").strip().lower()
@@ -441,31 +456,33 @@ class OmniBridge:
             return res
         if backend == "claude":
             return self.claude.poll_turn(args)
-        return {"status": "error", "error": "backend ('codex' or 'claude') is required."}
+        if backend == "dsh":
+            return self.dsh.poll_turn(args)
+        return {"status": "error", "error": "backend ('codex', 'claude', or 'dsh') is required."}
 
     def tool_omni_steer(self, args: Dict[str, Any]) -> Dict[str, Any]:
         backend = str(args.get("backend") or "").strip().lower()
         if backend == "codex":
             return self.codex.tool_steer(self._normalize_codex_args(args))
-        if backend == "claude":
+        if backend in ("claude", "dsh"):
             return {
-                "backend": "claude",
+                "backend": backend,
                 "status": "error",
-                "error": "Claude CLI headless turns do not support mid-turn steer; use omni_interrupt or follow up with --resume.",
+                "error": f"{backend} headless turns do not support mid-turn steer; use omni_interrupt or follow up with session_id.",
             }
-        return {"status": "error", "error": "backend ('codex' or 'claude') is required."}
+        return {"status": "error", "error": "backend ('codex', 'claude', or 'dsh') is required."}
 
     def tool_omni_respond(self, args: Dict[str, Any]) -> Dict[str, Any]:
         backend = str(args.get("backend") or "").strip().lower()
         if backend == "codex":
             return self.codex.tool_respond(self._normalize_codex_args(args))
-        if backend == "claude":
+        if backend in ("claude", "dsh"):
             return {
-                "backend": "claude",
+                "backend": backend,
                 "status": "error",
-                "error": "Claude CLI headless turns use --permission-mode rather than interactive omni_respond.",
+                "error": f"{backend} headless turns use --permission-mode / --approval-policy rather than interactive omni_respond.",
             }
-        return {"status": "error", "error": "backend ('codex' or 'claude') is required."}
+        return {"status": "error", "error": "backend ('codex', 'claude', or 'dsh') is required."}
 
     def tool_omni_fork_review(self, args: Dict[str, Any]) -> Dict[str, Any]:
         backend = str(args.get("backend") or "").strip().lower()
@@ -475,7 +492,13 @@ class OmniBridge:
             return res
         if backend == "claude":
             return self.claude.fork_review(args)
-        return {"status": "error", "error": "backend ('codex' or 'claude') is required."}
+        if backend == "dsh":
+            rev_args = dict(args)
+            rev_args["role"] = "review"
+            rev_args["sandbox"] = "read-only"
+            rev_args.setdefault("prompt", "Perform a strict read-only review of the workspace and summarize findings.")
+            return self.dsh.start_turn(rev_args)
+        return {"status": "error", "error": "backend ('codex', 'claude', or 'dsh') is required."}
 
     def tool_omni_interrupt(self, args: Dict[str, Any]) -> Dict[str, Any]:
         backend = str(args.get("backend") or "").strip().lower()
@@ -483,7 +506,9 @@ class OmniBridge:
             return self.codex.tool_interrupt(self._normalize_codex_args(args))
         if backend == "claude":
             return self.claude.interrupt_turn(args)
-        return {"status": "error", "error": "backend ('codex' or 'claude') is required."}
+        if backend == "dsh":
+            return self.dsh.interrupt_turn(args)
+        return {"status": "error", "error": "backend ('codex', 'claude', or 'dsh') is required."}
 
     def tool_omni_close(self, args: Dict[str, Any]) -> Dict[str, Any]:
         backend = str(args.get("backend") or "").strip().lower()
@@ -491,13 +516,18 @@ class OmniBridge:
             return self.codex.tool_close(self._normalize_codex_args(args))
         if backend == "claude":
             return self.claude.close_session(args)
-        return {"status": "error", "error": "backend ('codex' or 'claude') is required."}
+        if backend == "dsh":
+            return self.dsh.close_session(args)
+        return {"status": "error", "error": "backend ('codex', 'claude', or 'dsh') is required."}
 
     def shutdown(self) -> None:
         try:
             self.claude.shutdown()
         finally:
-            self.codex.shutdown()
+            try:
+                self.dsh.shutdown()
+            finally:
+                self.codex.shutdown()
 
 
 class OmniMCPStdioServer:

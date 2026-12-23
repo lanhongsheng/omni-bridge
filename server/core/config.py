@@ -32,6 +32,18 @@ DEFAULT_OMNI_CONFIG: Dict[str, Any] = {
                 "council": {"effort": "max", "permission_mode": "plan", "max_budget_usd": 1.5},
             },
         },
+        "dsh": {
+            "enabled": True,
+            "binary": "auto",
+            "profile": "headless",
+            "approval_policy": "never",
+            "roles": {
+                "code": {"sandbox": "workspace-write", "max_tool_calls": 200, "max_model_steps": 120},
+                "review": {"sandbox": "read-only", "max_tool_calls": 100, "max_model_steps": 60},
+                "brainstorm": {"sandbox": "read-only", "max_tool_calls": 100, "max_model_steps": 60},
+                "council": {"sandbox": "read-only", "max_tool_calls": 100, "max_model_steps": 60},
+            },
+        },
     },
     "council": {
         "default_backend": "codex",
